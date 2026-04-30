@@ -21,6 +21,8 @@ function toClientMatch(row) {
     winner: row.winner,
     cupsRemaining: row.cups_remaining,
     changes: row.changes ?? {},
+    team1DoubleDown: !!row.team1_double_down,
+    team2DoubleDown: !!row.team2_double_down,
   };
 }
 
@@ -60,12 +62,21 @@ export async function removePlayer(id) {
   if (error) throw error;
 }
 
-export async function recordMatch({ team1, team2, winner, cupsRemaining }) {
+export async function recordMatch({
+  team1,
+  team2,
+  winner,
+  cupsRemaining,
+  team1DoubleDown = false,
+  team2DoubleDown = false,
+}) {
   const { error } = await supabase.rpc("record_match", {
     p_team1: team1,
     p_team2: team2,
     p_winner: winner,
     p_cups_remaining: cupsRemaining,
+    p_team1_double_down: team1DoubleDown,
+    p_team2_double_down: team2DoubleDown,
   });
   if (error) throw error;
 }

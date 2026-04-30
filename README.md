@@ -10,6 +10,7 @@ Built with **React + Vite + Tailwind v4**, backed by **Supabase** (Postgres + re
 - **Atomic Elo math** — `record_match` and `undo_last_match` run as Postgres RPCs, so concurrent recorders can't corrupt the league
 - **Tier system** — 7 ranks (Tin · Bronze · Silver · Gold · Platinum · Diamond · Legend) with custom emblems
 - **1v1 & 2v2** — team Elo from the average of player ratings; optional cups-remaining bonus multiplier
+- **Double Down** — feeling strong? Each team can independently wager 2× before the match. Win and you gain double, lose and you drop double. Stacks with the cups bonus.
 - **History & undo** — every match logged; revert the last one if it was a mistake
 - **Snapshot export** — copy the current league as JSON
 
@@ -151,9 +152,18 @@ The anon key is **safe to ship to the browser** — it only grants what RLS allo
 ## Elo math (reference)
 
 ```
-expA  = 1 / (1 + 10^((rB - rA) / 400))
-delta = round(24 * (actualA - expA))            # K = 24
-delta = round(delta * (1 + cupsRemaining / 20)) # if cups bonus enabled
+expA       = 1 / (1 + 10^((rB - rA) / 400))
+base       = 24 * (actualA - expA)                       # K = 24, signed
+cupsMult   = 1 + cupsRemaining / 20                      # 1.00 – 1.45
+ddMultA    = team1DoubleDown ? 2 : 1
+ddMultB    = team2DoubleDown ? 2 : 1
+team1Delta = round( base * cupsMult * ddMultA)
+team2Delta = round(-base * cupsMult * ddMultB)
 ```
 
-A 9-cup blowout multiplies by 1.45×.
+Each team's wager is independent — if A doubles down and B doesn't, only A's
+delta is doubled. The system isn't strictly zero-sum when wagers differ; that's
+the point of the gamble.
+
+A 9-cup blowout multiplies by 1.45×, and double down adds another 2×, so the
+maximum personal swing is 24 × 1.45 × 2 ≈ ±70 Elo.

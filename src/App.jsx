@@ -13,7 +13,10 @@ import {
   Copy,
   Check,
   AlertTriangle,
+  Dices,
 } from "lucide-react";
+
+const DD_COLOR = "#cd7f32";
 import { isSupabaseConfigured } from "./lib/supabase";
 import {
   fetchLeague,
@@ -678,6 +681,8 @@ function MatchForm({ players, onSubmit }) {
   const [winner, setWinner] = useState(null);
   const [includeCups, setIncludeCups] = useState(false);
   const [cupsRemaining, setCupsRemaining] = useState(0);
+  const [team1DoubleDown, setTeam1DoubleDown] = useState(false);
+  const [team2DoubleDown, setTeam2DoubleDown] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   const slots = mode === "1v1" ? 1 : 2;
@@ -705,9 +710,17 @@ function MatchForm({ players, onSubmit }) {
     if (!ready) return;
     setSubmitting(true);
     try {
-      await onSubmit({ team1, team2, winner, cupsRemaining: includeCups ? cupsRemaining : null });
+      await onSubmit({
+        team1,
+        team2,
+        winner,
+        cupsRemaining: includeCups ? cupsRemaining : null,
+        team1DoubleDown,
+        team2DoubleDown,
+      });
       setT1(["", ""]); setT2(["", ""]); setWinner(null);
       setCupsRemaining(0); setIncludeCups(false);
+      setTeam1DoubleDown(false); setTeam2DoubleDown(false);
     } finally {
       setSubmitting(false);
     }
@@ -738,6 +751,7 @@ function MatchForm({ players, onSubmit }) {
                 onClick={() => {
                   if (disabled) return;
                   setMode(m); setT1(["", ""]); setT2(["", ""]); setWinner(null);
+                  setTeam1DoubleDown(false); setTeam2DoubleDown(false);
                 }}
                 className="bpl-mono uppercase"
                 style={{
@@ -761,13 +775,21 @@ function MatchForm({ players, onSubmit }) {
           const teamArr = teamNum === 1 ? t1 : t2;
           const isWinner = winner === teamNum;
           const teamFilled = (teamNum === 1 ? team1 : team2).length === slots;
+          const dd = teamNum === 1 ? team1DoubleDown : team2DoubleDown;
+          const setDd = teamNum === 1 ? setTeam1DoubleDown : setTeam2DoubleDown;
+          const borderColor = isWinner ? "#c9a55c" : dd ? DD_COLOR : "#2a2520";
+          const bg = isWinner
+            ? "rgba(201,165,92,0.06)"
+            : dd
+            ? "rgba(205,127,50,0.06)"
+            : "transparent";
           return (
             <div
               key={teamNum}
               style={{
                 padding: 14,
-                border: "1px solid " + (isWinner ? "#c9a55c" : "#2a2520"),
-                background: isWinner ? "rgba(201,165,92,0.06)" : "transparent",
+                border: "1px solid " + borderColor,
+                background: bg,
                 transition: "all 0.2s",
               }}
             >
@@ -793,6 +815,25 @@ function MatchForm({ players, onSubmit }) {
                   </select>
                 ))}
               </div>
+              <button
+                onClick={() => setDd(!dd)}
+                disabled={!teamFilled}
+                className="bpl-mono uppercase flex items-center justify-center gap-1.5"
+                style={{
+                  width: "100%", padding: "8px 0", marginBottom: 8, fontSize: 9, letterSpacing: "0.2em",
+                  background: dd ? DD_COLOR : "transparent",
+                  color: dd ? "#0e0c0a" : "#8a8175",
+                  border: "1px solid " + (dd ? DD_COLOR : "#2a2520"),
+                  fontWeight: dd ? 600 : 400,
+                  opacity: teamFilled ? 1 : 0.4,
+                  cursor: teamFilled ? "pointer" : "not-allowed",
+                  transition: "all 0.15s",
+                }}
+                title="Risk 2× Elo on this team"
+              >
+                <Dices size={12} />
+                {dd ? "Double Down 2×" : "Double Down"}
+              </button>
               <button
                 onClick={() => setWinner(teamNum)}
                 disabled={!teamFilled}
@@ -884,25 +925,53 @@ function HistoryView({ data, onUndo }) {
           const t1Names = m.team1.map(nameById);
           const t2Names = m.team2.map(nameById);
           const t1Won = m.winner === 1;
-          const sample = Math.abs(m.changes?.[m.team1[0]] || 0);
+          const t1Delta = m.changes?.[m.team1[0]] ?? 0;
+          const t2Delta = m.changes?.[m.team2[0]] ?? 0;
+          const t1Abs = Math.abs(t1Delta);
+          const t2Abs = Math.abs(t2Delta);
+          const asymmetric = t1Abs !== t2Abs;
+          const ddTags = [];
+          if (m.team1DoubleDown) ddTags.push("A");
+          if (m.team2DoubleDown) ddTags.push("B");
           return (
             <div key={m.id} style={{ padding: "16px 0", borderBottom: "1px solid #2a2520" }}>
               <div className="flex items-center justify-between" style={{ marginBottom: 8 }}>
-                <div className="bpl-mono uppercase" style={{ fontSize: 10, letterSpacing: "0.2em", color: "#8a8175" }}>
-                  {m.mode} · {formatDate(m.date)}
+                <div className="bpl-mono uppercase flex items-center" style={{ fontSize: 10, letterSpacing: "0.2em", color: "#8a8175", gap: 8 }}>
+                  <span>{m.mode} · {formatDate(m.date)}</span>
+                  {ddTags.length > 0 && (
+                    <span
+                      className="flex items-center"
+                      style={{ gap: 4, color: DD_COLOR, fontSize: 9, letterSpacing: "0.18em" }}
+                    >
+                      <Dices size={10} />
+                      DD {ddTags.join("+")}
+                    </span>
+                  )}
                 </div>
-                <div className="bpl-mono" style={{ fontSize: 11, color: "#c9a55c" }}>±{sample}</div>
+                <div className="bpl-mono" style={{ fontSize: 11, color: "#c9a55c" }}>
+                  {asymmetric ? `±${t1Abs} / ±${t2Abs}` : `±${t1Abs}`}
+                </div>
               </div>
               <div className="flex items-center" style={{ gap: 12 }}>
                 <div className="flex-1" style={{ opacity: t1Won ? 1 : 0.45 }}>
-                  <div className="bpl-display" style={{ fontSize: 17, fontWeight: t1Won ? 600 : 400 }}>
-                    {t1Names.join(" & ")}
+                  <div className="flex items-center" style={{ gap: 6 }}>
+                    <div className="bpl-display" style={{ fontSize: 17, fontWeight: t1Won ? 600 : 400 }}>
+                      {t1Names.join(" & ")}
+                    </div>
+                    {m.team1DoubleDown && (
+                      <Dices size={11} style={{ color: DD_COLOR, flexShrink: 0 }} />
+                    )}
                   </div>
                 </div>
                 <div className="bpl-mono uppercase" style={{ fontSize: 10, letterSpacing: "0.25em", color: "#6b6356" }}>vs</div>
                 <div className="flex-1 text-right" style={{ opacity: !t1Won ? 1 : 0.45 }}>
-                  <div className="bpl-display" style={{ fontSize: 17, fontWeight: !t1Won ? 600 : 400 }}>
-                    {t2Names.join(" & ")}
+                  <div className="flex items-center justify-end" style={{ gap: 6 }}>
+                    {m.team2DoubleDown && (
+                      <Dices size={11} style={{ color: DD_COLOR, flexShrink: 0 }} />
+                    )}
+                    <div className="bpl-display" style={{ fontSize: 17, fontWeight: !t1Won ? 600 : 400 }}>
+                      {t2Names.join(" & ")}
+                    </div>
                   </div>
                 </div>
               </div>
