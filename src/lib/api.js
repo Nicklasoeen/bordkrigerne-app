@@ -8,6 +8,8 @@ function toClientPlayer(row) {
     wins: row.wins,
     losses: row.losses,
     peak: row.peak,
+    winStreak: row.win_streak ?? 0,
+    lossStreak: row.loss_streak ?? 0,
   };
 }
 

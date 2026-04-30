@@ -14,9 +14,9 @@ import {
   Check,
   AlertTriangle,
   Dices,
+  Flame,
+  TrendingDown,
 } from "lucide-react";
-
-const DD_COLOR = "#cd7f32";
 import { isSupabaseConfigured } from "./lib/supabase";
 import {
   fetchLeague,
@@ -27,6 +27,7 @@ import {
   subscribeToLeague,
 } from "./lib/api";
 
+const DD_COLOR = "#cd7f32";
 // === Display constants (kept in sync with the server-side RPC) ===
 const STARTING_RATING = 1000;
 const K_FACTOR = 24;
@@ -596,9 +597,21 @@ function Leaderboard({ players, addPlayer, confirmDelete, setConfirmDelete, remo
                   <div className="bpl-display truncate" style={{ fontSize: 19, fontWeight: isFirst ? 600 : 400 }}>
                     {p.name}
                   </div>
-                  <div className="bpl-mono uppercase" style={{ fontSize: 9, letterSpacing: "0.18em", marginTop: 2 }}>
+                  <div className="bpl-mono uppercase flex flex-wrap items-center" style={{ fontSize: 9, letterSpacing: "0.18em", marginTop: 2, gap: 6 }}>
                     <span style={{ color: tier.color }}>{tier.name}</span>
                     <span style={{ color: "#8a8175" }}> · {p.wins}W·{p.losses}L{games ? ` · ${wr}%` : ""}</span>
+                    {(p.winStreak ?? 0) > 0 && (
+                      <span className="flex items-center gap-0.5" style={{ color: "#e07c24", letterSpacing: "0.12em" }}>
+                        <Flame size={10} style={{ flexShrink: 0 }} />
+                        {p.winStreak}W streak
+                      </span>
+                    )}
+                    {(p.lossStreak ?? 0) > 0 && (
+                      <span className="flex items-center gap-0.5" style={{ color: "#7a9bb8", letterSpacing: "0.12em" }}>
+                        <TrendingDown size={10} style={{ flexShrink: 0 }} />
+                        {p.lossStreak}L streak
+                      </span>
+                    )}
                   </div>
                 </div>
                 <div className="text-right">

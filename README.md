@@ -11,6 +11,7 @@ Built with **React + Vite + Tailwind v4**, backed by **Supabase** (Postgres + re
 - **Tier system** — 7 ranks (Tin · Bronze · Silver · Gold · Platinum · Diamond · Legend) with custom emblems
 - **1v1 & 2v2** — team Elo from the average of player ratings; optional cups-remaining bonus multiplier
 - **Double Down** — feeling strong? Each team can independently wager 2× before the match. Win and you gain double, lose and you drop double. Stacks with the cups bonus.
+- **Win / loss streaks** — consecutive wins slightly amplify your next victory's Elo gain; consecutive losses deepen your next defeat's drop (per-player on top of team deltas). Shows live on the leaderboard as flame / cold streak badges.
 - **History & undo** — every match logged; revert the last one if it was a mistake
 - **Snapshot export** — copy the current league as JSON
 
@@ -25,7 +26,10 @@ npm install
 ### 2. Set up Supabase
 
 1. Create a new project at [supabase.com](https://supabase.com) (the free tier is fine).
-2. Open **SQL Editor**, paste the contents of [`supabase/migrations/0001_init.sql`](./supabase/migrations/0001_init.sql), and run it. This creates the `players` & `matches` tables, the RLS policies, the `record_match` / `undo_last_match` RPCs, and enables realtime on both tables.
+2. Open **SQL Editor** and run each migration **in order** (paste → Run):
+   - [`supabase/migrations/0001_init.sql`](./supabase/migrations/0001_init.sql)
+   - [`supabase/migrations/0002_double_down.sql`](./supabase/migrations/0002_double_down.sql)
+   - [`supabase/migrations/0003_win_loss_streak.sql`](./supabase/migrations/0003_win_loss_streak.sql)
 3. Open **Settings → API** and grab:
    - **Project URL**
    - **anon / public** API key
@@ -89,7 +93,9 @@ beerpong-app/
 │       └── api.js                # fetchLeague / addPlayer / recordMatch / …
 ├── supabase/
 │   └── migrations/
-│       └── 0001_init.sql         # schema + RLS + RPCs + realtime
+│       ├── 0001_init.sql
+│       ├── 0002_double_down.sql
+│       └── 0003_win_loss_streak.sql
 ├── .env.example
 ├── vercel.json                   # SPA rewrite for client-side routing
 ├── vite.config.js
@@ -101,9 +107,11 @@ beerpong-app/
 ### Data model
 
 ```sql
-players  (id uuid pk, name text unique, rating int, wins int, losses int, peak int, created_at)
+players  (id uuid pk, name text unique, rating int, wins int, losses int, peak int,
+          win_streak int, loss_streak int, created_at)
 matches  (id uuid pk, played_at, mode '1v1'|'2v2', team1 uuid[], team2 uuid[],
-          winner 1|2, cups_remaining int?, changes jsonb)
+          winner 1|2, cups_remaining int?, changes jsonb,
+          team1_double_down bool, team2_double_down bool, streak_snapshots jsonb)
 ```
 
 ### Recording a match
@@ -121,11 +129,12 @@ supabase.rpc("record_match", {
 
 Inside Postgres, `record_match`:
 
-1. averages `players.rating` for each team
-2. computes `delta = round(K * (actualA - expectedA))` with `K = 24`
-3. multiplies by `1 + cupsRemaining / 20` if a cups bonus was supplied
-4. updates each player's rating / wins / losses / peak
-5. inserts the matches row with the per-player delta map in `changes`
+1. snapshots each player's `win_streak` / `loss_streak` (for undo + streak multiplier)
+2. averages `players.rating` for each team
+3. computes signed Elo base with `K = 24`, then cups × double-down multipliers per team
+4. applies each player's streak multiplier to their side's delta (`round(teamDelta × streakMult)`)
+5. updates rating / wins / losses / peak / streak counters for everyone involved
+6. inserts the matches row with per-player deltas in `changes` and snapshots in `streak_snapshots`
 
 All in one transaction, so concurrent recorders can't trample each other.
 
@@ -157,13 +166,23 @@ base       = 24 * (actualA - expA)                       # K = 24, signed
 cupsMult   = 1 + cupsRemaining / 20                      # 1.00 – 1.45
 ddMultA    = team1DoubleDown ? 2 : 1
 ddMultB    = team2DoubleDown ? 2 : 1
-team1Delta = round( base * cupsMult * ddMultA)
-team2Delta = round(-base * cupsMult * ddMultB)
+team1DeltaRaw = round( base * cupsMult * ddMultA)
+team2DeltaRaw = round(-base * cupsMult * ddMultB)
+
+# Per-player streak multiplier (applied to that player's team delta):
+# Uses streak counts *before* this match (stored + undone via streak_snapshots).
+streakMult(player, wonGame) =
+    1 + min(0.05 * preWinStreak,  0.35)   if wonGame
+    1 + min(0.05 * preLossStreak, 0.35)   if lostGame
+
+finalDelta(player) = round(teamDeltaRaw * streakMult(...))
 ```
+
+After each match, winners get `win_streak += 1`, `loss_streak = 0`; losers the inverse.
 
 Each team's wager is independent — if A doubles down and B doesn't, only A's
 delta is doubled. The system isn't strictly zero-sum when wagers differ; that's
 the point of the gamble.
 
-A 9-cup blowout multiplies by 1.45×, and double down adds another 2×, so the
-maximum personal swing is 24 × 1.45 × 2 ≈ ±70 Elo.
+A 9-cup blowout multiplies by 1.45×, double down adds another 2×, and streak adds up to +35%
+more swing on top (`1 + min(0.05 × streak, 0.35)`).
