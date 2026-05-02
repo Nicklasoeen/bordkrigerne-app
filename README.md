@@ -12,6 +12,8 @@ Built with **React + Vite + Tailwind v4**, backed by **Supabase** (Postgres + re
 - **1v1 & 2v2** — team Elo from the average of player ratings; optional cups-remaining bonus multiplier
 - **Double Down** — feeling strong? Each team can independently wager 2× before the match. Win and you gain double, lose and you drop double. Stacks with the cups bonus.
 - **Win / loss streaks** — consecutive wins slightly amplify your next victory's Elo gain; consecutive losses deepen your next defeat's drop (per-player on top of team deltas). Shows live on the leaderboard as flame / cold streak badges.
+- **Suggest next matchup** — on *New Match*, **Foreslå lag** fills teams with weighted random picks: players from the last match and players who appear often in recent history get lower probability (still random, fairer rotation).
+- **Upset amplifier** — when the winning team had lower average rating than the loser, the signed Elo base is boosted further so underdog wins swing harder (see Elo math below).
 - **History & undo** — every match logged; revert the last one if it was a mistake
 - **Snapshot export** — copy the current league as JSON
 
@@ -30,6 +32,7 @@ npm install
    - [`supabase/migrations/0001_init.sql`](./supabase/migrations/0001_init.sql)
    - [`supabase/migrations/0002_double_down.sql`](./supabase/migrations/0002_double_down.sql)
    - [`supabase/migrations/0003_win_loss_streak.sql`](./supabase/migrations/0003_win_loss_streak.sql)
+   - [`supabase/migrations/0004_upset_elo_amplifier.sql`](./supabase/migrations/0004_upset_elo_amplifier.sql)
 3. Open **Settings → API** and grab:
    - **Project URL**
    - **anon / public** API key
@@ -90,12 +93,14 @@ beerpong-app/
 │   ├── index.css                 # Tailwind v4 entry
 │   └── lib/
 │       ├── supabase.js           # Supabase client (env-checked)
-│       └── api.js                # fetchLeague / addPlayer / recordMatch / …
+│       ├── api.js                # fetchLeague / addPlayer / recordMatch / …
+│       └── pickNextMatch.js      # weighted random lineup suggestion
 ├── supabase/
 │   └── migrations/
 │       ├── 0001_init.sql
 │       ├── 0002_double_down.sql
-│       └── 0003_win_loss_streak.sql
+│       ├── 0003_win_loss_streak.sql
+│       └── 0004_upset_elo_amplifier.sql
 ├── .env.example
 ├── vercel.json                   # SPA rewrite for client-side routing
 ├── vite.config.js
@@ -131,10 +136,12 @@ Inside Postgres, `record_match`:
 
 1. snapshots each player's `win_streak` / `loss_streak` (for undo + streak multiplier)
 2. averages `players.rating` for each team
-3. computes signed Elo base with `K = 24`, then cups × double-down multipliers per team
-4. applies each player's streak multiplier to their side's delta (`round(teamDelta × streakMult)`)
-5. updates rating / wins / losses / peak / streak counters for everyone involved
-6. inserts the matches row with per-player deltas in `changes` and snapshots in `streak_snapshots`
+3. computes signed Elo base with `K = 24`
+4. if the winner had lower team average than the loser (**upset**), multiplies `base` by `1 + min(gap/125 × 0.45, 1.05)` where `gap` is loser_avg − winner_avg
+5. applies cups × double-down multipliers per team to get raw team deltas
+6. applies each player's streak multiplier to their side's delta (`round(teamDelta × streakMult)`)
+7. updates rating / wins / losses / peak / streak counters for everyone involved
+8. inserts the matches row with per-player deltas in `changes` and snapshots in `streak_snapshots`
 
 All in one transaction, so concurrent recorders can't trample each other.
 
@@ -163,6 +170,9 @@ The anon key is **safe to ship to the browser** — it only grants what RLS allo
 ```
 expA       = 1 / (1 + 10^((rB - rA) / 400))
 base       = 24 * (actualA - expA)                       # K = 24, signed
+# Upset bonus (underdog win only): loser_avg > winner_avg on team averages
+rating_gap = loser_team_avg - winner_team_avg              # ≥ 0 on upsets
+base      *= 1 + min(rating_gap / 125 * 0.45, 1.05)       # cap ~2.05× pure base
 cupsMult   = 1 + cupsRemaining / 20                      # 1.00 – 1.45
 ddMultA    = team1DoubleDown ? 2 : 1
 ddMultB    = team2DoubleDown ? 2 : 1

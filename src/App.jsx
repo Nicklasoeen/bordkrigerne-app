@@ -16,6 +16,7 @@ import {
   Dices,
   Flame,
   TrendingDown,
+  Shuffle,
 } from "lucide-react";
 import { isSupabaseConfigured } from "./lib/supabase";
 import {
@@ -26,6 +27,7 @@ import {
   undoLastMatch as apiUndoLastMatch,
   subscribeToLeague,
 } from "./lib/api";
+import { pickNextLineup } from "./lib/pickNextMatch";
 
 const DD_COLOR = "#cd7f32";
 // === Display constants (kept in sync with the server-side RPC) ===
@@ -359,7 +361,13 @@ export default function BeerpongLeague() {
               removePlayer={handleRemovePlayer}
             />
           )}
-          {tab === "match" && <MatchForm players={data.players} onSubmit={handleRecordMatch} />}
+          {tab === "match" && (
+            <MatchForm
+              players={data.players}
+              recentMatches={data.matches}
+              onSubmit={handleRecordMatch}
+            />
+          )}
           {tab === "history" && <HistoryView data={data} onUndo={() => setConfirmUndo(true)} />}
         </main>
 
@@ -687,7 +695,7 @@ function Leaderboard({ players, addPlayer, confirmDelete, setConfirmDelete, remo
   );
 }
 
-function MatchForm({ players, onSubmit }) {
+function MatchForm({ players, recentMatches = [], onSubmit }) {
   const [mode, setMode] = useState("1v1");
   const [t1, setT1] = useState(["", ""]);
   const [t2, setT2] = useState(["", ""]);
@@ -717,6 +725,19 @@ function MatchForm({ players, onSubmit }) {
   function availableFor(team, idx) {
     const ownVal = team === 1 ? t1[idx] : t2[idx];
     return players.filter((p) => !usedIds.has(p.id) || p.id === ownVal);
+  }
+
+  function suggestNextLineup() {
+    const lineup = pickNextLineup({ players, mode, matches: recentMatches });
+    if (!lineup) return;
+    if (mode === "1v1") {
+      setT1([lineup.team1[0], ""]);
+      setT2([lineup.team2[0], ""]);
+    } else {
+      setT1([lineup.team1[0], lineup.team1[1]]);
+      setT2([lineup.team2[0], lineup.team2[1]]);
+    }
+    setWinner(null);
   }
 
   async function handleSubmit() {
@@ -781,6 +802,40 @@ function MatchForm({ players, onSubmit }) {
             );
           })}
         </div>
+      </div>
+
+      <div
+        style={{
+          padding: 14,
+          border: "1px solid #2a2520",
+          background: "rgba(201,165,92,0.04)",
+        }}
+      >
+        <div className="bpl-mono uppercase" style={{ fontSize: 10, letterSpacing: "0.3em", color: "#8a8175", marginBottom: 8 }}>
+          Neste kamp
+        </div>
+        <button
+          type="button"
+          onClick={suggestNextLineup}
+          className="bpl-mono uppercase flex items-center justify-center gap-2"
+          style={{
+            width: "100%",
+            padding: "12px 0",
+            fontSize: 11,
+            letterSpacing: "0.22em",
+            background: "#2a2520",
+            color: "#c9a55c",
+            border: "1px solid #3d352c",
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          <Shuffle size={14} />
+          Foreslå lag
+        </button>
+        <p className="bpl-mono uppercase" style={{ fontSize: 8, letterSpacing: "0.18em", color: "#6b6356", marginTop: 10, lineHeight: 1.5, textAlign: "center" }}>
+          Vektet slump · lavere sjanse for samme folk som sist · og for dem som har spilt mye i det siste
+        </p>
       </div>
 
       <div className="grid gap-4" style={{ gridTemplateColumns: "1fr 1fr" }}>
